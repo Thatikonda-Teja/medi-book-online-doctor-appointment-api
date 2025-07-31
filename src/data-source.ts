@@ -1,12 +1,13 @@
+import * as dotenv from 'dotenv';
+dotenv.config();
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
-import * as dotenv from 'dotenv';
 import { Category } from 'category/category.entity';
 import { Product } from 'product/product.entity';
 import { User } from 'user/entity/user.entity';
 import { Role } from 'role/entity/role.entity';
 
-dotenv.config();
+
 
 export default new DataSource({
   type: 'postgres',
@@ -19,4 +20,7 @@ export default new DataSource({
   entities: [User, Category, Product, Role],
   synchronize: false,
 
+
 });
+
+  
