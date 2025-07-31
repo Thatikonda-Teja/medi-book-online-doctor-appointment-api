@@ -13,7 +13,7 @@ export class CreateRegisterDto {
       @IsNotEmpty()
   useremail: string;
   
-  @ApiProperty({ example: 'teja123#133', description: 'username' })
+  @ApiProperty({ example: 'teja123', description: 'username' })
     @IsString()
       @IsNotEmpty()
   userpassword: string;

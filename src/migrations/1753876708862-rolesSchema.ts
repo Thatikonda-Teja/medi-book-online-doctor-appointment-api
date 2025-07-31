@@ -61,19 +61,17 @@ export class RolesSchema1753876708862 implements MigrationInterface {
          ('user')
     `);
 
-    await queryRunner.query(`
-      INSERT INTO "user" ("username" ,"useremail","userpassword") VALUES 
-      ('teja' ,'teja@gmail.com','12345'),
-      ('bhagi','bhagi@gmail.com','12345')
+    // await queryRunner.query(`
+    //   INSERT INTO "user" ("username" ,"useremail","userpassword") VALUES 
+    //   ('teja' ,'teja@gmail.com','12345'),
+    //     `);
 
-        `);
+    // await queryRunner.query(`
+    //   INSERT INTO "user_roles_role" ("userId" , "roleId") VALUES 
+    //   (1,1),
+    //   (2,2)
 
-    await queryRunner.query(`
-      INSERT INTO "user_roles_role" ("userId" , "roleId") VALUES 
-      (1,1),
-      (2,2)
-
-        `);
+    //     `);
     }
     public async down(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`ALTER TABLE "user_roles_role" DROP CONSTRAINT "FK_4be2f7adf862634f5f803d246b8"`);
