@@ -1,35 +1,19 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString } from 'class-validator';
-
+import { IsEmail, IsNotEmpty, IsString, MinLength } from 'class-validator';
 
 export class CreateRegisterDto {
-  @ApiProperty({ example: 'teja', description: 'username' })
-    @IsString()
-      @IsNotEmpty()
-  username: string;
+  @ApiProperty({ example: 'Teja' })
+  @IsString()
+  @IsNotEmpty()
+  username!: string;
 
-  @ApiProperty({ example: 'teja123@gmail.com', description: 'useremail' })
-    @IsString()
-      @IsNotEmpty()
-  useremail: string;
-  
-  @ApiProperty({ example: 'teja123', description: 'username' })
-    @IsString()
-      @IsNotEmpty()
-  userpassword: string;
-  
-  @ApiProperty({ example: '9392001971', description: 'username' })
-   @IsString()
-     @IsNotEmpty()
-  usermobile: string;
+  @ApiProperty({ example: 'teja@example.com' })
+  @IsEmail()
+  @IsNotEmpty()
+  useremail!: string;
 
-  @ApiProperty({ example: 'user', description: 'username' })
-   @IsString()
-     @IsNotEmpty()
-    
-  role: string;
-  
- 
-    
-
+  @ApiProperty({ example: 'secure-password-123' })
+  @IsString()
+  @MinLength(8)
+  userpassword!: string;
 }

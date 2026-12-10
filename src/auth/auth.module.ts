@@ -2,28 +2,34 @@ import { Module } from '@nestjs/common';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 
-import { UserModule } from 'user/user.module';
+import { UserModule } from '../user/user.module';
 import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
 import { JwtStrategy } from './jwt.strategy';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { RoleModule } from '../role/role.module';
+import { JwtAuthGuard } from './jwt.guard';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { RoleModule } from 'role/role.module';
+import { RevokedToken } from './entity/revoked-token.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([]), // any entities you use in auth module
-    ConfigModule.forRoot({ isGlobal: true }),  // makes .env variables available globally.
+    ConfigModule,
     UserModule,
     PassportModule,
     RoleModule,
-    JwtModule.register({
-      secret: process.env.JWT_SECRET, // Use process.env.JWT_SECRET in real apps
-      signOptions: { expiresIn: '5min' },
+    TypeOrmModule.forFeature([RevokedToken]),
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET');
+        if (!secret) throw new Error('JWT_SECRET must be configured');
+        return { secret, signOptions: { expiresIn: '15m' } };
+      },
     }),
-  
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
+  providers: [AuthService, JwtStrategy, JwtAuthGuard],
 })
 export class AuthModule {}

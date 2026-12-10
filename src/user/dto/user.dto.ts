@@ -1,24 +1,45 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsNotEmpty, IsString } from 'class-validator';
-import { Role } from 'role/entity/role.entity';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsArray,
+  IsEmail,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MinLength,
+} from 'class-validator';
+import { RoleResponseDto } from '../../role/dto/role-response.dto';
+import { Role } from '../../role/entity/role.entity';
 
 export class CreateUserDto {
+  @ApiProperty({ example: 'Teja', description: 'Display name' })
   @IsNotEmpty()
   @IsString()
-  @ApiProperty({ example: 'teja', description: 'username' })
-  username: string;
+  username!: string;
+
   @ApiProperty({
-    example: 'tejathatikonda2002@gmail.com',
-    description: 'username',
+    example: 'teja@example.com',
+    description: 'Unique account email',
   })
   @IsNotEmpty()
   @IsEmail()
-  useremail: string;
+  useremail!: string;
 
-  @ApiProperty({ example: 'teja123', description: 'username' })
+  @ApiProperty({
+    example: 'secure-password-123',
+    description: 'Password; stored as a bcrypt hash',
+    minLength: 8,
+    writeOnly: true,
+  })
   @IsNotEmpty()
   @IsString()
-  userpassword: string;
+  @MinLength(8)
+  userpassword!: string;
 
+  @ApiPropertyOptional({
+    type: () => [RoleResponseDto],
+    description: 'Existing role records to assign to this user',
+  })
+  @IsOptional()
+  @IsArray()
   roles?: Role[];
 }

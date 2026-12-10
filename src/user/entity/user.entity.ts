@@ -1,4 +1,4 @@
-import { Role } from 'role/entity/role.entity';
+import { Role } from '../../role/entity/role.entity';
 import {
   Column,
   Entity,
@@ -8,21 +8,20 @@ import {
 } from 'typeorm';
 
 @Entity()
-export class User{
-  @Column()
+export class User {
   @PrimaryGeneratedColumn()
-  id: number;
+  id!: number;
 
   @Column()
-  username: string;
+  username!: string;
   
-  @Column()
-  useremail: string;
+  @Column({ unique: true })
+  useremail!: string;
 
   @Column()
-  userpassword: string;
+  userpassword!: string;
 
-  @ManyToMany(() => Role, (role) => role.name)
-  @JoinTable()
-  roles: Role[];
+  @ManyToMany(() => Role, (role) => role.users)
+  @JoinTable({ name: 'user_roles_role' })
+  roles!: Role[];
 }

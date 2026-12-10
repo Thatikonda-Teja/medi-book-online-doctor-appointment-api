@@ -6,11 +6,11 @@ import { User } from '../../user/entity/user.entity';
 @Entity()
 export class Role {
   @PrimaryGeneratedColumn()
-  id: number;
+  id!: number;
 
-  @Column()
-  name: string;
+  @Column({ unique: true })
+  name!: string;
 
   @ManyToMany(() => User, (user) => user.roles)
-  users: User[];
+  users!: User[]; //One role can be assigned to many users ,This field stores all users who have this role (as an array)
 }

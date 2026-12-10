@@ -1,18 +1,46 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
+import { AuthService } from './auth.service';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private configService: ConfigService) {
+  constructor(
+    configService: ConfigService,
+    private authService: AuthService,
+  ) {
+    const secret = configService.get<string>('JWT_SECRET');
+    if (!secret) throw new Error('JWT_SECRET must be configured');
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      secretOrKey: configService.get<string>('JWT_SECRET') || 'defaultSecret', //if the secreate key miss then the default secreate is assigned it fixes the undefined error
+      secretOrKey: secret,
     });
   }
 
-  async validate(payload: any) {
-    return { userId: payload.sub, email: payload.email, roles: payload.roles };
+  async validate(payload: {
+    sub: number;
+    email: string;
+    username: string;
+    roles: string[];
+    jti?: string;
+    exp?: number;
+  }) {
+    if (!payload.jti || typeof payload.exp !== 'number') {
+      throw new UnauthorizedException('Invalid access token');
+    }
+
+    if (await this.authService.isTokenRevoked(payload.jti)) {
+      throw new UnauthorizedException('Access token has been revoked');
+    }
+
+    return {
+      userId: payload.sub,
+      email: payload.email,
+      username: payload.username,
+      roles: payload.roles,
+      jti: payload.jti,
+      exp: payload.exp,
+    };
   }
 }

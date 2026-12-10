@@ -1,0 +1,53 @@
+import { Controller, Get, Query, Request, UseGuards } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
+import { DoctorService } from './doctor.service';
+import { DoctorResponseDto } from './dto/doctor-response.dto';
+import { DoctorFilterDto } from './dto/doctor-filter.dto';
+import { AppointmentService } from '../appointment/appointment.service';
+import { AppointmentResponseDto } from '../appointment/dto/appointment-response.dto';
+import { JwtAuthGuard } from '../auth/jwt.guard';
+import { RolesGuard } from '../role/roles.guard';
+import { Roles } from '../role/roles.decorator';
+import { RoleName } from '../role/role-name.enum';
+
+interface AuthenticatedRequest {
+  user: { userId: number };
+}
+
+@ApiTags('Doctors')
+@Controller('doctors')
+export class DoctorController {
+  constructor(
+    private readonly doctorService: DoctorService,
+    private readonly appointmentService: AppointmentService,
+  ) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List active doctors, optionally filtered by department' })
+  @ApiQuery({
+    name: 'departmentId',
+    required: false,
+    type: Number,
+    example: 1,
+  })
+  @ApiOkResponse({ type: DoctorResponseDto, isArray: true })
+  findActive(@Query() filters: DoctorFilterDto) {
+    return this.doctorService.findActive(filters.departmentId);
+  }
+
+  @Get('me/appointments')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.DOCTOR)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List appointments assigned to the signed-in doctor' })
+  @ApiOkResponse({ type: AppointmentResponseDto, isArray: true })
+  findMyAppointments(@Request() request: AuthenticatedRequest) {
+    return this.appointmentService.findForDoctorUser(request.user.userId);
+  }
+}

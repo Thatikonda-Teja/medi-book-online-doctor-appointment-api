@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { QueryFailedError, Repository } from 'typeorm';
 import { User } from './entity/user.entity';
 import { CreateUserDto } from './dto/user.dto';
 import * as bcrypt from 'bcryptjs';
@@ -24,7 +24,18 @@ export class UserService {
       ...userDto,
       userpassword: hashedPassword, // ✅ Store hashed password
     });
-    return this.userRepository.save(newUser);
+    try {
+      return await this.userRepository.save(newUser);
+    } catch (error) {
+      if (
+        error instanceof QueryFailedError &&
+        (error as QueryFailedError & { driverError?: { code?: string } })
+          .driverError?.code === '23505'
+      ) {
+        throw new ConflictException('An account with this email already exists');
+      }
+      throw error;
+    }
   }
   
   async findUser(): Promise<User[]> {
@@ -37,7 +48,10 @@ export class UserService {
     return this.userRepository.findOne({
       where: { useremail: email },
       relations: ['roles'], //We use relations: ['roles'] to tell TypeORM to eagerly fetch the related roles of the user from the database. This ensures we get the full user object along with their assigned roles for authorization checks.
-    });
+    }); 
 }
-
+// relations: ['roles']
+// ➡️ Load user
+// ➡️ Load all roles that belong to user
+// ➡️ Return fully populated user object
 }
