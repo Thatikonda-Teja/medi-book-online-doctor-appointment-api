@@ -109,6 +109,18 @@ New public registrations are always assigned `PATIENT`; the role cannot be selec
 
 The public read endpoints are `GET /departments` and `GET /doctors`. Filter doctors with `GET /doctors?departmentId=<id>`. The React app reads these endpoints from `REACT_APP_API_URL` (defaults to `http://localhost:3000`). Set `FRONTEND_URL` to the frontend origin if it differs from `http://localhost:3001`.
 
+## Patient appointments and reports
+
+Patients can view their appointments and report metadata from `GET /appointments/my`. The booking form accepts an optional PDF, PNG, or JPEG report (maximum 10 MB); it creates the appointment first, then uploads the report to that appointment. Reports can also be added later with `POST /appointments/{appointmentId}/documents` using multipart field `file`. Download a report with `GET /appointments/{appointmentId}/documents/{documentId}/download`. Upload and download routes require a patient JWT and verify appointment ownership. File bytes are stored in the private PostgreSQL database, not in the public frontend directory.
+
+Appointments still in `PENDING` or `CONFIRMED` status transition to `EXPIRED` once their scheduled date and time pass. The API checks this at startup, every minute, and before returning appointment lists. The database server's local time must match the timezone used when booking appointments. Completed and cancelled appointments are unchanged; expired appointments and their reports remain available in the patient's history.
+
+After updating the API, apply the schema/status migration before starting it:
+
+```bash
+npm run migration:run
+```
+
 ## Doctor accounts and assigned appointments
 
 Run `npm run migration:run` to add the nullable unique `doctors.user_id` link. An administrator can link an existing DOCTOR account to a doctor profile with `PATCH /admin/doctors/{doctorId}/account` and body `{"userId": 12}`. A doctor can then read only appointments assigned to that profile from `GET /doctors/me/appointments`. The admin patient and appointment endpoints remain admin-only.

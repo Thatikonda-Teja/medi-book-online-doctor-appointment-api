@@ -2,7 +2,11 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
@@ -10,7 +14,30 @@ import { Doctor } from '../doctor/entity/doctor.entity';
 import { User } from '../user/entity/user.entity';
 import { AppointmentStatus } from './appointment-status';
 import { CreateAppointmentDto } from './dto/create-appointment.dto';
+import { AppointmentDocumentResponseDto } from './dto/appointment-document-response.dto';
 import { Appointment } from './entity/appointment.entity';
+import { AppointmentDocument } from './entity/appointment-document.entity';
+
+const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
+const APPOINTMENT_EXPIRY_INTERVAL_MS = 60 * 1000;
+
+export interface AppointmentDocumentUpload {
+  originalname: string;
+  mimetype: string;
+  size: number;
+  buffer: Buffer;
+  fileType: string;
+}
+
+interface AppointmentDocumentRow {
+  id: number;
+  originalName: string;
+  mimeType: string;
+  fileSize: number;
+  createdAt: Date;
+  appointmentId: number;
+  fileType: string;
+}
 
 export interface AppointmentFilters {
   doctorId?: string;
@@ -18,7 +45,10 @@ export interface AppointmentFilters {
 }
 
 @Injectable()
-export class AppointmentService {
+export class AppointmentService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(AppointmentService.name);
+  private expiryTimer: ReturnType<typeof setInterval> | undefined;
+
   constructor(
     @InjectRepository(Appointment)
     private readonly appointmentRepository: Repository<Appointment>,
@@ -26,11 +56,36 @@ export class AppointmentService {
     private readonly doctorRepository: Repository<Doctor>,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
+    @Optional()
+    @InjectRepository(AppointmentDocument)
+    private readonly appointmentDocumentRepository?: Repository<AppointmentDocument>,
   ) {}
+
+  onModuleInit() {
+    this.expirePastAppointments().catch((error: unknown) =>
+      this.logExpiryError(error),
+    );
+    this.expiryTimer = setInterval(() => {
+      this.expirePastAppointments().catch((error: unknown) =>
+        this.logExpiryError(error),
+      );
+    }, APPOINTMENT_EXPIRY_INTERVAL_MS);
+    this.expiryTimer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.expiryTimer) {
+      clearInterval(this.expiryTimer);
+    }
+  }
 
   async create(patientId: number, dto: CreateAppointmentDto) {
     const doctor = await this.doctorRepository.findOne({
-      where: { id: dto.doctorId, isActive: true, department: { isActive: true } },
+      where: {
+        id: dto.doctorId,
+        isActive: true,
+        department: { isActive: true },
+      },
       relations: { department: true },
     });
     if (!doctor) {
@@ -82,13 +137,120 @@ export class AppointmentService {
     }
   }
 
-  findMine(patientId: number) {
-    return this.createAppointmentQuery()
+  async findMine(patientId: number) {
+    await this.expirePastAppointments();
+    const appointments = await this.createAppointmentQuery()
       .andWhere('patient.id = :patientId', { patientId })
       .getMany();
+    if (!appointments.length) return appointments;
+
+    const rows = await this.documentRepository()
+      .createQueryBuilder('document')
+      .innerJoin('document.appointment', 'appointment')
+      .innerJoin('appointment.patient', 'patient')
+      .select('document.id', 'id')
+      .addSelect('document.originalName', 'originalName')
+      .addSelect('document.mimeType', 'mimeType')
+      .addSelect('document.fileSize', 'fileSize')
+      .addSelect('document.createdAt', 'createdAt')
+      .addSelect('document.fileType', 'fileType')
+      .addSelect('appointment.id', 'appointmentId')
+      .where('patient.id = :patientId', { patientId })
+      .andWhere('appointment.id IN (:...appointmentIds)', {
+        appointmentIds: appointments.map(({ id }) => id),
+      })
+      .orderBy('document.createdAt', 'ASC')
+      .getRawMany<AppointmentDocumentRow>();
+
+    const documentsByAppointment = new Map<
+      number,
+      AppointmentDocumentResponseDto[]
+    >();
+    for (const row of rows) {
+      const appointmentId = Number(row.appointmentId);
+      const documents = documentsByAppointment.get(appointmentId) ?? [];
+      documents.push({
+        id: Number(row.id),
+        originalName: row.originalName,
+        mimeType: row.mimeType,
+        fileSize: Number(row.fileSize),
+        createdAt: row.createdAt,
+        fileType: row.fileType,
+      });
+      documentsByAppointment.set(appointmentId, documents);
+    }
+
+    return appointments.map((appointment) => ({
+      ...appointment,
+      documents: documentsByAppointment.get(appointment.id) ?? [],
+    }));
+  }
+
+  async uploadDocument(
+    patientId: number,
+    appointmentId: number,
+    file: AppointmentDocumentUpload,
+    fileType: string,
+  ) {
+    this.validateDocument(file);
+    const appointment = await this.findPatientAppointment(
+      patientId,
+      appointmentId,
+    );
+    const patient = await this.userRepository.findOneBy({ id: patientId });
+    if (!patient) {
+      throw new NotFoundException('Patient account not found');
+    }
+
+    const document = this.documentRepository().create({
+      appointment,
+      uploadedBy: patient,
+      originalName: this.sanitizeFilename(file.originalname),
+      mimeType: file.mimetype,
+      fileSize: file.size,
+      content: file.buffer,
+      fileType: file.fileType,
+    });
+    console.log(document)
+    const saved = await this.documentRepository().save(document);
+    return this.toDocumentResponse(saved);
+  }
+
+  async findAppointmentDocuments(patientId: number, appointmentId: number) {
+    await this.findPatientAppointment(patientId, appointmentId);
+    const rows = await this.documentRepository()
+      .createQueryBuilder('document')
+      .innerJoin('document.appointment', 'appointment')
+      .where('appointment.id = :appointmentId', { appointmentId })
+      .orderBy('document.createdAt', 'ASC')
+      .getMany();
+
+    return rows.map((document) => this.toDocumentResponse(document));
+  }
+
+  async findAppointmentDocument(
+    patientId: number,
+    appointmentId: number,
+    documentId: number,
+  ) {
+    const document = await this.documentRepository()
+      .createQueryBuilder('document')
+      .innerJoin('document.appointment', 'appointment')
+      .innerJoin('appointment.patient', 'patient')
+      .addSelect('document.content')
+      .where('patient.id = :patientId', { patientId })
+      .andWhere('appointment.id = :appointmentId', { appointmentId })
+      .andWhere('document.id = :documentId', { documentId })
+      .getOne();
+
+    if (!document) {
+      throw new NotFoundException('Appointment document not found');
+    }
+    return document;
   }
 
   async findAll(filters: AppointmentFilters = {}) {
+    await this.expirePastAppointments();
     const query = this.createAppointmentQuery();
     const doctorId = this.parseFilterId(filters.doctorId, 'doctorId');
     const patientId = this.parseFilterId(filters.patientId, 'patientId');
@@ -104,6 +266,7 @@ export class AppointmentService {
   }
 
   async findForDoctorUser(userId: number) {
+    await this.expirePastAppointments();
     const doctor = await this.doctorRepository.findOne({
       where: { user: { id: userId } },
     });
@@ -122,10 +285,109 @@ export class AppointmentService {
     return this.appointmentRepository.count();
   }
 
-  private findById(id: number) {
-    return this.createAppointmentQuery()
+  private async findById(id: number) {
+    const appointment = await this.createAppointmentQuery()
       .andWhere('appointment.id = :id', { id })
       .getOneOrFail();
+    return { ...appointment, documents: [] };
+  }
+
+  private async findPatientAppointment(
+    patientId: number,
+    appointmentId: number,
+  ) {
+    const appointment = await this.appointmentRepository.findOne({
+      where: { id: appointmentId, patient: { id: patientId } },
+    });
+    if (!appointment) {
+      throw new NotFoundException('Appointment not found');
+    }
+    return appointment;
+  }
+
+  private documentRepository() {
+    if (!this.appointmentDocumentRepository) {
+      throw new Error('Appointment document repository is not configured');
+    }
+    return this.appointmentDocumentRepository;
+  }
+
+  private validateDocument(file: AppointmentDocumentUpload) {
+    if (
+      !file.buffer?.length ||
+      file.size <= 0 ||
+      file.size > MAX_DOCUMENT_SIZE
+    ) {
+      throw new BadRequestException(
+        'Document must be between 1 byte and 10 MB',
+      );
+    }
+
+    const validSignature =
+      (file.mimetype === 'application/pdf' &&
+        file.buffer.subarray(0, 5).toString('ascii') === '%PDF-') ||
+      (file.mimetype === 'image/png' &&
+        file.buffer
+          .subarray(0, 8)
+          .equals(
+            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          )) ||
+      (file.mimetype === 'image/jpeg' &&
+        file.buffer[0] === 0xff &&
+        file.buffer[1] === 0xd8 &&
+        file.buffer[2] === 0xff);
+
+    if (!validSignature) {
+      throw new BadRequestException(
+        'Only valid PDF, PNG, and JPEG reports are supported',
+      );
+    }
+    this.sanitizeFilename(file.originalname);
+  }
+
+  private sanitizeFilename(filename: string) {
+    const sanitized = filename
+      .split(/[\\/]/)
+      .pop()
+      ?.replace(/[\u0000-\u001f\u007f]/g, '')
+      .trim()
+      .slice(0, 255);
+    if (!sanitized) {
+      throw new BadRequestException('A valid document filename is required');
+    }
+    return sanitized;
+  }
+
+  private toDocumentResponse(
+    document: AppointmentDocument,
+  ): AppointmentDocumentResponseDto {
+    return {
+      id: document.id,
+      originalName: document.originalName,
+      mimeType: document.mimeType,
+      fileSize: document.fileSize,
+      createdAt: document.createdAt,
+      fileType: document.fileType,
+    };
+  }
+
+  private async expirePastAppointments() {
+    await this.appointmentRepository
+      .createQueryBuilder()
+      .update(Appointment)
+      .set({ status: AppointmentStatus.EXPIRED })
+      .where('appointment_date + appointment_time < LOCALTIMESTAMP')
+      .andWhere('status IN (:...statuses)', {
+        statuses: [AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED],
+      })
+      .execute();
+  }
+
+  private logExpiryError(error: unknown) {
+    this.logger.error(
+      'Unable to update expired appointment statuses',
+      error instanceof Error ? error.stack : String(error),
+    );
   }
 
   private createAppointmentQuery() {

@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AppointmentStatus } from '../appointment-status';
 import { DoctorResponseDto } from '../../doctor/dto/doctor-response.dto';
+import { AppointmentDocumentResponseDto } from './appointment-document-response.dto';
 
 export class AppointmentPatientResponseDto {
   @ApiProperty({ example: 12 })
@@ -40,4 +41,7 @@ export class AppointmentResponseDto {
 
   @ApiProperty({ example: '2026-12-01T10:00:00.000Z', format: 'date-time' })
   updatedAt!: Date;
+
+  @ApiProperty({ type: () => AppointmentDocumentResponseDto, isArray: true })
+  documents!: AppointmentDocumentResponseDto[];
 }

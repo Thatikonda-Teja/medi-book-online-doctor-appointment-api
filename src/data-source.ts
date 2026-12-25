@@ -7,8 +7,8 @@ import { Role } from './role/entity/role.entity';
 import { Department } from './department/entity/department.entity';
 import { Doctor } from './doctor/entity/doctor.entity';
 import { Appointment } from './appointment/entity/appointment.entity';
+import { AppointmentDocument } from './appointment/entity/appointment-document.entity';
 import { RevokedToken } from './auth/entity/revoked-token.entity';
-
 
 export default new DataSource({
   type: 'postgres',
@@ -18,10 +18,14 @@ export default new DataSource({
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
   migrations: ['src/migrations/*.ts'],
-  entities: [User, Role, Department, Doctor, Appointment, RevokedToken],
+  entities: [
+    User,
+    Role,
+    Department,
+    Doctor,
+    Appointment,
+    AppointmentDocument,
+    RevokedToken,
+  ],
   synchronize: false,
-
-
 });
-
-  
