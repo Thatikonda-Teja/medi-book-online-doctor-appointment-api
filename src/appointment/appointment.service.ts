@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  InternalServerErrorException,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,7 +10,12 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import {
+  ObjectLiteral,
+  QueryFailedError,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 import { Doctor } from '../doctor/entity/doctor.entity';
 import { User } from '../user/entity/user.entity';
 import { AppointmentStatus } from './appointment-status';
@@ -17,6 +23,13 @@ import { CreateAppointmentDto } from './dto/create-appointment.dto';
 import { AppointmentDocumentResponseDto } from './dto/appointment-document-response.dto';
 import { Appointment } from './entity/appointment.entity';
 import { AppointmentDocument } from './entity/appointment-document.entity';
+import { AppointmentStatusRecord } from './entity/appointment-status.entity';
+import {
+  AppointmentQueryDto,
+  AppointmentSortBy,
+  AppointmentSortOrder,
+} from './dto/appointment-query.dto';
+import { AppointmentStatusResponseDto } from './dto/appointment-status-response.dto';
 
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 const APPOINTMENT_EXPIRY_INTERVAL_MS = 60 * 1000;
@@ -44,6 +57,31 @@ export interface AppointmentFilters {
   patientId?: string;
 }
 
+export type AppointmentListItem = Omit<Appointment, 'statusRecord'> & {
+  status: string;
+  documents?: AppointmentDocumentResponseDto[];
+};
+
+export interface PatientAppointmentSummary {
+  upcomingCount: number;
+  pastCount: number;
+  documentCount: number;
+  nextAppointment: AppointmentListItem | null;
+}
+
+export interface DoctorAppointmentSummary {
+  totalCount: number;
+  todayCount: number;
+  pendingCount: number;
+}
+
+export interface AppointmentPagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
 @Injectable()
 export class AppointmentService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AppointmentService.name);
@@ -56,6 +94,8 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
     private readonly doctorRepository: Repository<Doctor>,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
+    @InjectRepository(AppointmentStatusRecord)
+    private readonly appointmentStatusRepository: Repository<AppointmentStatusRecord>,
     @Optional()
     @InjectRepository(AppointmentDocument)
     private readonly appointmentDocumentRepository?: Repository<AppointmentDocument>,
@@ -111,13 +151,14 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException('Patient account not found');
     }
 
+    const pendingStatus = await this.requireStatus(AppointmentStatus.PENDING);
     const appointment = this.appointmentRepository.create({
       patient,
       doctor,
       appointmentDate: dto.appointmentDate,
       appointmentTime: dto.appointmentTime,
       reason: dto.reason?.trim() || null,
-      status: AppointmentStatus.PENDING,
+      statusRecord: pendingStatus,
     });
 
     try {
@@ -137,53 +178,70 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async findMine(patientId: number) {
+  async findMine(patientId: number, filters: AppointmentQueryDto = {}) {
+    this.validateQueryRanges(filters);
+    await this.validateAppointmentStatus(filters.status);
     await this.expirePastAppointments();
-    const appointments = await this.createAppointmentQuery()
-      .andWhere('patient.id = :patientId', { patientId })
-      .getMany();
-    if (!appointments.length) return appointments;
-
-    const rows = await this.documentRepository()
-      .createQueryBuilder('document')
-      .innerJoin('document.appointment', 'appointment')
-      .innerJoin('appointment.patient', 'patient')
-      .select('document.id', 'id')
-      .addSelect('document.originalName', 'originalName')
-      .addSelect('document.mimeType', 'mimeType')
-      .addSelect('document.fileSize', 'fileSize')
-      .addSelect('document.createdAt', 'createdAt')
-      .addSelect('document.fileType', 'fileType')
-      .addSelect('appointment.id', 'appointmentId')
-      .where('patient.id = :patientId', { patientId })
-      .andWhere('appointment.id IN (:...appointmentIds)', {
-        appointmentIds: appointments.map(({ id }) => id),
-      })
-      .orderBy('document.createdAt', 'ASC')
-      .getRawMany<AppointmentDocumentRow>();
+    const baseQuery = this.createAppointmentQuery().andWhere(
+      'patient.id = :patientId',
+      { patientId },
+    );
+    const query = baseQuery.clone();
+    this.applyAppointmentFilters(query, filters);
+    const { data: appointments, pagination } = await this.getAppointmentPage(
+      query,
+      filters,
+    );
 
     const documentsByAppointment = new Map<
       number,
       AppointmentDocumentResponseDto[]
     >();
-    for (const row of rows) {
-      const appointmentId = Number(row.appointmentId);
-      const documents = documentsByAppointment.get(appointmentId) ?? [];
-      documents.push({
-        id: Number(row.id),
-        originalName: row.originalName,
-        mimeType: row.mimeType,
-        fileSize: Number(row.fileSize),
-        createdAt: row.createdAt,
-        fileType: row.fileType,
-      });
-      documentsByAppointment.set(appointmentId, documents);
+    if (appointments.length) {
+      const rows = await this.documentRepository()
+        .createQueryBuilder('document')
+        .innerJoin('document.appointment', 'appointment')
+        .innerJoin('appointment.patient', 'patient')
+        .select('document.id', 'id')
+        .addSelect('document.originalName', 'originalName')
+        .addSelect('document.mimeType', 'mimeType')
+        .addSelect('document.fileSize', 'fileSize')
+        .addSelect('document.createdAt', 'createdAt')
+        .addSelect('document.fileType', 'fileType')
+        .addSelect('appointment.id', 'appointmentId')
+        .where('patient.id = :patientId', { patientId })
+        .andWhere('appointment.id IN (:...appointmentIds)', {
+          appointmentIds: appointments.map(({ id }) => id),
+        })
+        .orderBy('document.createdAt', 'ASC')
+        .getRawMany<AppointmentDocumentRow>();
+
+      for (const row of rows) {
+        const appointmentId = Number(row.appointmentId);
+        const documents = documentsByAppointment.get(appointmentId) ?? [];
+        documents.push({
+          id: Number(row.id),
+          originalName: row.originalName,
+          mimeType: row.mimeType,
+          fileSize: Number(row.fileSize),
+          createdAt: row.createdAt,
+          fileType: row.fileType,
+        });
+        documentsByAppointment.set(appointmentId, documents);
+      }
+
     }
 
-    return appointments.map((appointment) => ({
-      ...appointment,
+    const summary = await this.getPatientAppointmentSummary(
+      baseQuery,
+      patientId,
+      {},
+    );
+    const data = appointments.map((appointment) => ({
+      ...this.toAppointmentListItem(appointment),
       documents: documentsByAppointment.get(appointment.id) ?? [],
     }));
+    return { data, pagination, summary };
   }
 
   async uploadDocument(
@@ -262,10 +320,18 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
       query.andWhere('patient.id = :patientId', { patientId });
     }
 
-    return query.getMany();
+    const appointments = await query.getMany();
+    return appointments.map((appointment) =>
+      this.toAppointmentListItem(appointment),
+    );
   }
 
-  async findForDoctorUser(userId: number) {
+  async findForDoctorUser(
+    userId: number,
+    filters: AppointmentQueryDto = {},
+  ) {
+    this.validateQueryRanges(filters);
+    await this.validateAppointmentStatus(filters.status);
     await this.expirePastAppointments();
     const doctor = await this.doctorRepository.findOne({
       where: { user: { id: userId } },
@@ -276,9 +342,40 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    return this.createAppointmentQuery()
-      .andWhere('doctor.id = :doctorId', { doctorId: doctor.id })
-      .getMany();
+    const baseQuery = this.createAppointmentQuery().andWhere(
+      'doctor.id = :doctorId',
+      { doctorId: doctor.id },
+    );
+    const query = baseQuery.clone();
+    this.applyAppointmentFilters(query, filters);
+    const { data, pagination } = await this.getAppointmentPage(query, filters);
+    const summary: DoctorAppointmentSummary = {
+      totalCount: await baseQuery.clone().getCount(),
+      todayCount: await baseQuery
+        .clone()
+        .andWhere('appointment.appointmentDate = CURRENT_DATE')
+        .getCount(),
+      pendingCount: await baseQuery
+        .clone()
+        .andWhere('appointmentStatus.code = :pendingStatus', {
+          pendingStatus: AppointmentStatus.PENDING,
+        })
+        .getCount(),
+    };
+    return {
+      data: data.map((appointment) =>
+        this.toAppointmentListItem(appointment),
+      ),
+      pagination,
+      summary,
+    };
+  }
+
+  async findStatuses(): Promise<AppointmentStatusResponseDto[]> {
+    const rows = await this.appointmentStatusRepository.find({
+      order: { displayOrder: 'ASC', code: 'ASC' },
+    });
+    return rows.map(({ code, label }) => ({ code, label }));
   }
 
   count(): Promise<number> {
@@ -289,7 +386,7 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
     const appointment = await this.createAppointmentQuery()
       .andWhere('appointment.id = :id', { id })
       .getOneOrFail();
-    return { ...appointment, documents: [] };
+    return { ...this.toAppointmentListItem(appointment), documents: [] };
   }
 
   private async findPatientAppointment(
@@ -375,9 +472,9 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
     await this.appointmentRepository
       .createQueryBuilder()
       .update(Appointment)
-      .set({ status: AppointmentStatus.EXPIRED })
+      .set({ statusRecord: { code: AppointmentStatus.EXPIRED } })
       .where('appointment_date + appointment_time < LOCALTIMESTAMP')
-      .andWhere('status IN (:...statuses)', {
+      .andWhere('status_code IN (:...statuses)', {
         statuses: [AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED],
       })
       .execute();
@@ -397,8 +494,171 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
       .addSelect(['patient.id', 'patient.username', 'patient.useremail'])
       .innerJoinAndSelect('appointment.doctor', 'doctor')
       .innerJoinAndSelect('doctor.department', 'department')
+      .innerJoinAndSelect('appointment.statusRecord', 'appointmentStatus')
       .orderBy('appointment.appointmentDate', 'DESC')
       .addOrderBy('appointment.appointmentTime', 'DESC');
+  }
+
+  private applyAppointmentFilters<Entity extends ObjectLiteral>(
+    query: SelectQueryBuilder<Entity>,
+    filters: AppointmentQueryDto,
+  ) {
+    if (filters.dateFrom) {
+      query.andWhere('appointment.appointmentDate >= :dateFrom', {
+        dateFrom: filters.dateFrom,
+      });
+    }
+    if (filters.dateTo) {
+      query.andWhere('appointment.appointmentDate <= :dateTo', {
+        dateTo: filters.dateTo,
+      });
+    }
+    if (filters.timeFrom) {
+      query.andWhere('appointment.appointmentTime >= :timeFrom', {
+        timeFrom: filters.timeFrom,
+      });
+    }
+    if (filters.timeTo) {
+      query.andWhere('appointment.appointmentTime <= :timeTo', {
+        timeTo: filters.timeTo,
+      });
+    }
+    if (filters.doctorName?.trim()) {
+      query.andWhere('doctor.name ILIKE :doctorName', {
+        doctorName: `%${this.escapeLikePattern(filters.doctorName.trim())}%`,
+      });
+    }
+    if (filters.departmentName?.trim()) {
+      query.andWhere('department.departmentName ILIKE :departmentName', {
+        departmentName: `%${this.escapeLikePattern(filters.departmentName.trim())}%`,
+      });
+    }
+    if (filters.status) {
+      query.andWhere('appointmentStatus.code = :status', {
+        status: filters.status,
+      });
+    }
+    return query;
+  }
+
+  private async getAppointmentPage(
+    query: SelectQueryBuilder<Appointment>,
+    filters: AppointmentQueryDto,
+  ) {
+    const page = filters.page ?? 1;
+    const limit = filters.limit ?? 10;
+    const sortColumns: Record<AppointmentSortBy, string> = {
+      [AppointmentSortBy.APPOINTMENT_DATE]: 'appointment.appointmentDate',
+      [AppointmentSortBy.APPOINTMENT_TIME]: 'appointment.appointmentTime',
+      [AppointmentSortBy.DOCTOR_NAME]: 'doctor.name',
+      [AppointmentSortBy.DEPARTMENT_NAME]: 'department.departmentName',
+      [AppointmentSortBy.STATUS]: 'appointmentStatus.displayOrder',
+    };
+    const sortBy = filters.sortBy ?? AppointmentSortBy.APPOINTMENT_DATE;
+    const sortOrder = filters.sortOrder ?? AppointmentSortOrder.DESC;
+    const pageQuery = query
+      .clone()
+      .orderBy(sortColumns[sortBy], sortOrder);
+    if (sortBy === AppointmentSortBy.APPOINTMENT_DATE) {
+      pageQuery.addOrderBy('appointment.appointmentTime', sortOrder);
+    } else if (sortBy === AppointmentSortBy.APPOINTMENT_TIME) {
+      pageQuery.addOrderBy('appointment.appointmentDate', sortOrder);
+    }
+    pageQuery.addOrderBy('appointment.id', 'ASC');
+    const [data, total] = await pageQuery
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    const pagination: AppointmentPagination = {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    };
+    return { data, pagination };
+  }
+
+  private async getPatientAppointmentSummary(
+    query: SelectQueryBuilder<Appointment>,
+    patientId: number,
+    filters: AppointmentQueryDto,
+  ): Promise<PatientAppointmentSummary> {
+    const terminalStatuses = [
+      AppointmentStatus.COMPLETED,
+      AppointmentStatus.CANCELLED,
+      AppointmentStatus.EXPIRED,
+    ];
+    const [upcomingCount, pastCount, documentCount, nextAppointment] =
+      await Promise.all([
+        query
+          .clone()
+          .andWhere('appointment.appointmentDate >= CURRENT_DATE')
+          .andWhere('appointmentStatus.code NOT IN (:...terminalStatuses)', {
+            terminalStatuses,
+          })
+          .getCount(),
+        query
+          .clone()
+          .andWhere(
+            '(appointment.appointmentDate < CURRENT_DATE OR appointmentStatus.code IN (:...terminalStatuses))',
+            { terminalStatuses },
+          )
+          .getCount(),
+        this.countPatientDocuments(patientId, filters),
+        query
+          .clone()
+          .andWhere('appointment.appointmentDate >= CURRENT_DATE')
+          .andWhere('appointmentStatus.code NOT IN (:...terminalStatuses)', {
+            terminalStatuses,
+          })
+          .orderBy('appointment.appointmentDate', 'ASC')
+          .addOrderBy('appointment.appointmentTime', 'ASC')
+          .addOrderBy('appointment.id', 'ASC')
+          .getOne(),
+      ]);
+
+    return {
+      upcomingCount,
+      pastCount,
+      documentCount,
+      nextAppointment: nextAppointment
+        ? this.toAppointmentListItem(nextAppointment)
+        : null,
+    };
+  }
+
+  private countPatientDocuments(patientId: number, filters: AppointmentQueryDto) {
+    const query = this.documentRepository()
+      .createQueryBuilder('document')
+      .innerJoin('document.appointment', 'appointment')
+      .innerJoin('appointment.patient', 'patient')
+      .innerJoin('appointment.doctor', 'doctor')
+      .innerJoin('doctor.department', 'department')
+      .innerJoin('appointment.statusRecord', 'appointmentStatus')
+      .where('patient.id = :patientId', { patientId });
+    this.applyAppointmentFilters(query, filters);
+    return query.getCount();
+  }
+
+  private validateQueryRanges(filters: AppointmentQueryDto) {
+    if (filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo) {
+      throw new BadRequestException('dateFrom must be on or before dateTo');
+    }
+    const timeFrom = this.normalizeTime(filters.timeFrom);
+    const timeTo = this.normalizeTime(filters.timeTo);
+    if (timeFrom && timeTo && timeFrom > timeTo) {
+      throw new BadRequestException('timeFrom must be on or before timeTo');
+    }
+  }
+
+  private normalizeTime(value?: string) {
+    if (!value) return undefined;
+    return value.length === 5 ? `${value}:00` : value;
+  }
+
+  private escapeLikePattern(value: string) {
+    return value.replace(/[\\%_]/g, '\\$&');
   }
 
   private parseFilterId(value: string | undefined, fieldName: string) {
@@ -411,5 +671,37 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException(`${fieldName} must be a positive integer`);
     }
     return parsed;
+  }
+
+  private async validateAppointmentStatus(status?: string) {
+    if (!status) return;
+    const found = await this.appointmentStatusRepository.findOneBy({
+      code: status,
+    });
+    if (!found) {
+      throw new BadRequestException('status must be a recognized appointment status');
+    }
+  }
+
+  private async requireStatus(code: string) {
+    const status = await this.appointmentStatusRepository.findOneBy({ code });
+    if (!status) {
+      throw new InternalServerErrorException(
+        `Appointment status ${code} is missing from the status lookup`,
+      );
+    }
+    return status;
+  }
+
+  private toAppointmentListItem(
+    appointment: Appointment,
+  ): AppointmentListItem {
+    if (!appointment.statusRecord) {
+      throw new InternalServerErrorException(
+        `Appointment ${appointment.id} has no status lookup record`,
+      );
+    }
+    const { statusRecord, ...appointmentData } = appointment;
+    return { ...appointmentData, status: statusRecord.code };
   }
 }
