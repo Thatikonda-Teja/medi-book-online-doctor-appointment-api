@@ -8,6 +8,7 @@ import { Department } from './department/entity/department.entity';
 import { Doctor } from './doctor/entity/doctor.entity';
 import { Appointment } from './appointment/entity/appointment.entity';
 import { AppointmentDocument } from './appointment/entity/appointment-document.entity';
+import { AppointmentStatusRecord } from './appointment/entity/appointment-status.entity';
 import { RevokedToken } from './auth/entity/revoked-token.entity';
 
 export default new DataSource({
@@ -25,6 +26,7 @@ export default new DataSource({
     Doctor,
     Appointment,
     AppointmentDocument,
+    AppointmentStatusRecord,
     RevokedToken,
   ],
   synchronize: false,

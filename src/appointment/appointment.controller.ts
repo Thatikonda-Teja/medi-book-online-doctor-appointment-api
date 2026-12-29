@@ -7,6 +7,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
   Request,
   StreamableFile,
   UploadedFile,
@@ -36,6 +37,9 @@ import {
   AppointmentService,
 } from './appointment.service';
 import { AppointmentDocumentResponseDto } from './dto/appointment-document-response.dto';
+import { AppointmentQueryDto } from './dto/appointment-query.dto';
+import { PatientAppointmentPageResponseDto } from './dto/appointment-page-response.dto';
+import { AppointmentStatusResponseDto } from './dto/appointment-status-response.dto';
 
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 
@@ -71,10 +75,21 @@ export class AppointmentController {
   @ApiOperation({
     summary: 'List appointments belonging to the authenticated patient',
   })
-  @ApiOkResponse({ type: AppointmentResponseDto, isArray: true })
+  @ApiOkResponse({ type: PatientAppointmentPageResponseDto })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT' })
-  findMine(@Request() request: AuthenticatedRequest) {
-    return this.appointmentService.findMine(request.user.userId);
+  findMine(
+    @Request() request: AuthenticatedRequest,
+    @Query() filters: AppointmentQueryDto,
+  ) {
+    return this.appointmentService.findMine(request.user.userId, filters);
+  }
+
+  @Get('statuses')
+  @Roles(RoleName.PATIENT, RoleName.DOCTOR, RoleName.ADMIN)
+  @ApiOperation({ summary: 'List appointment statuses available for filtering' })
+  @ApiOkResponse({ type: AppointmentStatusResponseDto, isArray: true })
+  findStatuses() {
+    return this.appointmentService.findStatuses();
   }
 
   @Post(':appointmentId/documents')

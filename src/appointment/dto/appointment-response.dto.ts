@@ -1,5 +1,4 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { AppointmentStatus } from '../appointment-status';
 import { DoctorResponseDto } from '../../doctor/dto/doctor-response.dto';
 import { AppointmentDocumentResponseDto } from './appointment-document-response.dto';
 
@@ -33,8 +32,8 @@ export class AppointmentResponseDto {
   @ApiPropertyOptional({ example: 'Annual check-up', nullable: true })
   reason!: string | null;
 
-  @ApiProperty({ enum: AppointmentStatus, example: AppointmentStatus.PENDING })
-  status!: AppointmentStatus;
+  @ApiProperty({ example: 'PENDING' })
+  status!: string;
 
   @ApiProperty({ example: '2026-12-01T10:00:00.000Z', format: 'date-time' })
   createdAt!: Date;

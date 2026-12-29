@@ -8,10 +8,17 @@ import { AppointmentController } from './appointment.controller';
 import { AppointmentService } from './appointment.service';
 import { Appointment } from './entity/appointment.entity';
 import { AppointmentDocument } from './entity/appointment-document.entity';
+import { AppointmentStatusRecord } from './entity/appointment-status.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Appointment, AppointmentDocument, Doctor, User]),
+    TypeOrmModule.forFeature([
+      Appointment,
+      AppointmentDocument,
+      AppointmentStatusRecord,
+      Doctor,
+      User,
+    ]),
   ],
   controllers: [AppointmentController],
   providers: [AppointmentService, JwtAuthGuard, RolesGuard],

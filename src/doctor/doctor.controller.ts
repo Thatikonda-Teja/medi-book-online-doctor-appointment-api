@@ -10,7 +10,8 @@ import { DoctorService } from './doctor.service';
 import { DoctorResponseDto } from './dto/doctor-response.dto';
 import { DoctorFilterDto } from './dto/doctor-filter.dto';
 import { AppointmentService } from '../appointment/appointment.service';
-import { AppointmentResponseDto } from '../appointment/dto/appointment-response.dto';
+import { AppointmentQueryDto } from '../appointment/dto/appointment-query.dto';
+import { DoctorAppointmentPageResponseDto } from '../appointment/dto/appointment-page-response.dto';
 import { JwtAuthGuard } from '../auth/jwt.guard';
 import { RolesGuard } from '../role/roles.guard';
 import { Roles } from '../role/roles.decorator';
@@ -46,8 +47,14 @@ export class DoctorController {
   @Roles(RoleName.DOCTOR)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'List appointments assigned to the signed-in doctor' })
-  @ApiOkResponse({ type: AppointmentResponseDto, isArray: true })
-  findMyAppointments(@Request() request: AuthenticatedRequest) {
-    return this.appointmentService.findForDoctorUser(request.user.userId);
+  @ApiOkResponse({ type: DoctorAppointmentPageResponseDto })
+  findMyAppointments(
+    @Request() request: AuthenticatedRequest,
+    @Query() filters: AppointmentQueryDto,
+  ) {
+    return this.appointmentService.findForDoctorUser(
+      request.user.userId,
+      filters,
+    );
   }
 }

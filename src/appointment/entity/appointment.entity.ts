@@ -9,7 +9,7 @@ import {
 } from 'typeorm';
 import { User } from '../../user/entity/user.entity';
 import { Doctor } from '../../doctor/entity/doctor.entity';
-import { AppointmentStatus } from '../appointment-status';
+import { AppointmentStatusRecord } from './appointment-status.entity';
 
 @Entity('appointments')
 export class Appointment {
@@ -33,8 +33,9 @@ export class Appointment {
   @Column({ type: 'text', nullable: true })
   reason!: string | null;
 
-  @Column({ type: 'varchar', length: 20, default: AppointmentStatus.PENDING })
-  status!: AppointmentStatus;
+  @ManyToOne(() => AppointmentStatusRecord, { nullable: false })
+  @JoinColumn({ name: 'status_code', referencedColumnName: 'code' })
+  statusRecord!: AppointmentStatusRecord;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
