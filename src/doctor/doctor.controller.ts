@@ -42,6 +42,16 @@ export class DoctorController {
     return this.doctorService.findActive(filters.departmentId);
   }
 
+  @Get('me')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.DOCTOR)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get the signed-in doctor profile and consultation fee' })
+  @ApiOkResponse({ type: DoctorResponseDto })
+  findMyProfile(@Request() request: AuthenticatedRequest) {
+    return this.doctorService.findForUser(request.user.userId);
+  }
+
   @Get('me/appointments')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleName.DOCTOR)

@@ -11,6 +11,7 @@ import { Department } from '../department/entity/department.entity';
 import { Doctor } from '../doctor/entity/doctor.entity';
 import { RoleName } from '../role/role-name.enum';
 import { User } from '../user/entity/user.entity';
+import { PaymentService } from '../payment/payment.service';
 
 @Injectable()
 export class AdminService {
@@ -22,6 +23,7 @@ export class AdminService {
     @InjectRepository(Department)
     private readonly departmentRepository: Repository<Department>,
     private readonly appointmentService: AppointmentService,
+    private readonly paymentService: PaymentService,
   ) {}
 
   async findPatients() {
@@ -32,6 +34,27 @@ export class AdminService {
       .where('role.name = :roleName', { roleName: RoleName.PATIENT })
       .orderBy('user.username', 'ASC')
       .getMany();
+  }
+
+  findDoctors() {
+    return this.doctorRepository.find({
+      relations: { department: true },
+      order: { name: 'ASC' },
+    });
+  }
+
+  async setDoctorConsultationFee(
+    doctorId: number,
+    consultationFeePaise: number,
+  ) {
+    const doctor = await this.doctorRepository.findOne({
+      where: { id: doctorId },
+      relations: { department: true },
+    });
+    if (!doctor) throw new NotFoundException('Doctor profile not found');
+
+    doctor.consultationFeePaise = consultationFeePaise;
+    return this.doctorRepository.save(doctor);
   }
 
   async linkDoctorAccount(doctorId: number, userId: number) {
@@ -93,6 +116,10 @@ export class AdminService {
 
   findAppointments(filters: AppointmentFilters) {
     return this.appointmentService.findAll(filters);
+  }
+
+  findRefundAttentionItems() {
+    return this.paymentService.findRefundAttentionItems();
   }
 
   async getDashboardStats() {
