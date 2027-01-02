@@ -35,6 +35,15 @@ export class AppointmentResponseDto {
   @ApiProperty({ example: 'PENDING' })
   status!: string;
 
+  @ApiProperty({ example: 75000, nullable: true })
+  consultationFeePaise!: number | null;
+
+  @ApiProperty({ example: 'PAID' })
+  paymentStatus!: string;
+
+  @ApiProperty({ example: 'INR' })
+  paymentCurrency!: string;
+
   @ApiProperty({ example: '2026-12-01T10:00:00.000Z', format: 'date-time' })
   createdAt!: Date;
 

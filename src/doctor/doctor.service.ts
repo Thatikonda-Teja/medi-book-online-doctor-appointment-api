@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Doctor } from './entity/doctor.entity';
@@ -9,6 +13,17 @@ export class DoctorService {
     @InjectRepository(Doctor)
     private readonly doctorRepository: Repository<Doctor>,
   ) {}
+
+  async findForUser(userId: number): Promise<Doctor> {
+    const doctor = await this.doctorRepository.findOne({
+      where: { user: { id: userId } },
+      relations: { department: true },
+    });
+    if (!doctor) {
+      throw new NotFoundException('No doctor profile is linked to this account');
+    }
+    return doctor;
+  }
 
   findActive(departmentId?: string): Promise<Doctor[]> {
     const query = this.doctorRepository

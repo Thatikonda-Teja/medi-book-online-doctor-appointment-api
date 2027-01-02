@@ -25,6 +25,9 @@ export class Doctor {
   @Column({ name: 'is_active', default: true })
   isActive: boolean;
 
+  @Column({ name: 'consultation_fee_paise', type: 'integer', nullable: true })
+  consultationFeePaise: number | null;
+
   @ManyToOne(() => Department, (department) => department.doctors, {
     nullable: false,
     onDelete: 'RESTRICT',

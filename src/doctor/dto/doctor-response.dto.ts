@@ -14,6 +14,13 @@ export class DoctorResponseDto {
   @ApiProperty({ example: true })
   isActive!: boolean;
 
+  @ApiProperty({
+    example: 75000,
+    nullable: true,
+    description: 'Consultation fee in the smallest currency unit (paise for INR)',
+  })
+  consultationFeePaise!: number | null;
+
   @ApiProperty({ type: () => DepartmentResponseDto })
   department!: DepartmentResponseDto;
 }

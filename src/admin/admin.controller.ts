@@ -25,6 +25,8 @@ import { AdminAppointmentFilterDto } from './dto/admin-appointment-filter.dto';
 import { DashboardStatsResponseDto } from './dto/dashboard-stats-response.dto';
 import { AdminService } from './admin.service';
 import { LinkDoctorAccountDto } from './dto/link-doctor-account.dto';
+import { SetDoctorConsultationFeeDto } from './dto/set-doctor-consultation-fee.dto';
+import { DoctorResponseDto } from '../doctor/dto/doctor-response.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -45,6 +47,36 @@ export class AdminController {
   @ApiOkResponse({ type: UserResponseDto, isArray: true })
   findPatients() {
     return this.adminService.findPatients();
+  }
+
+  @Roles(RoleName.ADMIN)
+  @Get('doctors')
+  @ApiOperation({ summary: 'List doctors and their configured consultation fees' })
+  @ApiOkResponse({ type: DoctorResponseDto, isArray: true })
+  findDoctors() {
+    return this.adminService.findDoctors();
+  }
+
+  @Roles(RoleName.ADMIN)
+  @Patch('doctors/:doctorId/consultation-fee')
+  @ApiOperation({ summary: 'Set a doctor consultation fee in paise' })
+  @ApiOkResponse({ type: DoctorResponseDto })
+  setDoctorConsultationFee(
+    @Param('doctorId', ParseIntPipe) doctorId: number,
+    @Body() dto: SetDoctorConsultationFeeDto,
+  ) {
+    return this.adminService.setDoctorConsultationFee(
+      doctorId,
+      dto.consultationFeePaise,
+    );
+  }
+
+  @Roles(RoleName.ADMIN)
+  @Get('payments/refund-attention')
+  @ApiOperation({ summary: 'List payments requiring refund follow-up' })
+  @ApiOkResponse()
+  findRefundAttentionItems() {
+    return this.adminService.findRefundAttentionItems();
   }
 
   @Roles(RoleName.ADMIN)

@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  Body,
   Controller,
   Get,
   Header,
@@ -30,8 +29,6 @@ import { JwtAuthGuard } from '../auth/jwt.guard';
 import { Roles } from '../role/roles.decorator';
 import { RolesGuard } from '../role/roles.guard';
 import { RoleName } from '../role/role-name.enum';
-import { CreateAppointmentDto } from './dto/create-appointment.dto';
-import { AppointmentResponseDto } from './dto/appointment-response.dto';
 import {
   AppointmentDocumentUpload,
   AppointmentService,
@@ -53,22 +50,6 @@ interface AuthenticatedRequest {
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class AppointmentController {
   constructor(private readonly appointmentService: AppointmentService) {}
-
-  @Post()
-  @Roles(RoleName.PATIENT)
-  @ApiOperation({
-    summary: 'Book an appointment for the authenticated patient',
-    description:
-      'The patient ID is read from the JWT and must not be sent in the request body.',
-  })
-  @ApiCreatedResponse({ type: AppointmentResponseDto })
-  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT' })
-  create(
-    @Request() request: AuthenticatedRequest,
-    @Body() dto: CreateAppointmentDto,
-  ) {
-    return this.appointmentService.create(request.user.userId, dto);
-  }
 
   @Get('my')
   @Roles(RoleName.PATIENT)

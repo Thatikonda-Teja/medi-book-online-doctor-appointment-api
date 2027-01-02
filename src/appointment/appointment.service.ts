@@ -12,14 +12,12 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   ObjectLiteral,
-  QueryFailedError,
   Repository,
   SelectQueryBuilder,
 } from 'typeorm';
 import { Doctor } from '../doctor/entity/doctor.entity';
 import { User } from '../user/entity/user.entity';
 import { AppointmentStatus } from './appointment-status';
-import { CreateAppointmentDto } from './dto/create-appointment.dto';
 import { AppointmentDocumentResponseDto } from './dto/appointment-document-response.dto';
 import { Appointment } from './entity/appointment.entity';
 import { AppointmentDocument } from './entity/appointment-document.entity';
@@ -119,65 +117,6 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async create(patientId: number, dto: CreateAppointmentDto) {
-    const doctor = await this.doctorRepository.findOne({
-      where: {
-        id: dto.doctorId,
-        isActive: true,
-        department: { isActive: true },
-      },
-      relations: { department: true },
-    });
-    if (!doctor) {
-      throw new NotFoundException('Active doctor not found');
-    }
-
-    const appointmentTime =
-      dto.appointmentTime.length === 5
-        ? `${dto.appointmentTime}:00`
-        : dto.appointmentTime;
-    const appointmentDateTime = new Date(
-      `${dto.appointmentDate}T${appointmentTime}`,
-    );
-    if (
-      Number.isNaN(appointmentDateTime.getTime()) ||
-      appointmentDateTime <= new Date()
-    ) {
-      throw new BadRequestException('Appointment must be in the future');
-    }
-
-    const patient = await this.userRepository.findOneBy({ id: patientId });
-    if (!patient) {
-      throw new NotFoundException('Patient account not found');
-    }
-
-    const pendingStatus = await this.requireStatus(AppointmentStatus.PENDING);
-    const appointment = this.appointmentRepository.create({
-      patient,
-      doctor,
-      appointmentDate: dto.appointmentDate,
-      appointmentTime: dto.appointmentTime,
-      reason: dto.reason?.trim() || null,
-      statusRecord: pendingStatus,
-    });
-
-    try {
-      const saved = await this.appointmentRepository.save(appointment);
-      return this.findById(saved.id);
-    } catch (error) {
-      if (
-        error instanceof QueryFailedError &&
-        (error as QueryFailedError & { driverError?: { code?: string } })
-          .driverError?.code === '23505'
-      ) {
-        throw new ConflictException(
-          'This doctor already has an appointment at that date and time',
-        );
-      }
-      throw error;
-    }
-  }
-
   async findMine(patientId: number, filters: AppointmentQueryDto = {}) {
     this.validateQueryRanges(filters);
     await this.validateAppointmentStatus(filters.status);
@@ -185,7 +124,7 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
     const baseQuery = this.createAppointmentQuery().andWhere(
       'patient.id = :patientId',
       { patientId },
-    );
+    ).andWhere('appointment.paymentStatus = :paid', { paid: 'PAID' });
     const query = baseQuery.clone();
     this.applyAppointmentFilters(query, filters);
     const { data: appointments, pagination } = await this.getAppointmentPage(
@@ -309,7 +248,10 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
 
   async findAll(filters: AppointmentFilters = {}) {
     await this.expirePastAppointments();
-    const query = this.createAppointmentQuery();
+    const query = this.createAppointmentQuery().andWhere(
+      'appointment.paymentStatus = :paid',
+      { paid: 'PAID' },
+    );
     const doctorId = this.parseFilterId(filters.doctorId, 'doctorId');
     const patientId = this.parseFilterId(filters.patientId, 'patientId');
 
@@ -342,10 +284,9 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const baseQuery = this.createAppointmentQuery().andWhere(
-      'doctor.id = :doctorId',
-      { doctorId: doctor.id },
-    );
+    const baseQuery = this.createAppointmentQuery()
+      .andWhere('doctor.id = :doctorId', { doctorId: doctor.id })
+      .andWhere('appointment.paymentStatus = :paid', { paid: 'PAID' });
     const query = baseQuery.clone();
     this.applyAppointmentFilters(query, filters);
     const { data, pagination } = await this.getAppointmentPage(query, filters);
@@ -379,14 +320,9 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
   }
 
   count(): Promise<number> {
-    return this.appointmentRepository.count();
-  }
-
-  private async findById(id: number) {
-    const appointment = await this.createAppointmentQuery()
-      .andWhere('appointment.id = :id', { id })
-      .getOneOrFail();
-    return { ...this.toAppointmentListItem(appointment), documents: [] };
+    return this.appointmentRepository.count({
+      where: { paymentStatus: 'PAID' },
+    });
   }
 
   private async findPatientAppointment(
@@ -394,7 +330,11 @@ export class AppointmentService implements OnModuleInit, OnModuleDestroy {
     appointmentId: number,
   ) {
     const appointment = await this.appointmentRepository.findOne({
-      where: { id: appointmentId, patient: { id: patientId } },
+      where: {
+        id: appointmentId,
+        patient: { id: patientId },
+        paymentStatus: 'PAID',
+      },
     });
     if (!appointment) {
       throw new NotFoundException('Appointment not found');
